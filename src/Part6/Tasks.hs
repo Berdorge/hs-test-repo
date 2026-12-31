@@ -2,8 +2,9 @@
 
 module Part6.Tasks where
 
-import Data.List (transpose)
+import Data.List ((!?))
 import Data.Map ( Map, findWithDefault, fromList )
+import Data.Maybe (fromMaybe)
 
 -- Разреженное представление матрицы. Все элементы, которых нет в sparseMatrixElements, считаются нулями
 data SparseMatrix a = SparseMatrix {
@@ -15,52 +16,64 @@ data SparseMatrix a = SparseMatrix {
 -- Определите класс типов "Матрица" с необходимыми (как вам кажется) операциями,
 -- которые нужны, чтобы реализовать функции, представленные ниже
 class Matrix mx where
-    getRows :: mx -> [[Int]]
-    fromRows :: [[Int]] -> mx
+    width :: mx -> Int
+    height :: mx -> Int
+    get :: mx -> Int -> Int -> Int
+    build :: Int -> Int -> (Int -> Int -> Int) -> mx
 
 -- Определите экземпляры данного класса для:
 --  * числа (считается матрицей 1x1)
 --  * списка списков чисел
 --  * типа SparseMatrix, представленного выше
 instance Matrix Int where
-    getRows x = [[x]]
-    fromRows ((x : rest1) : rest2) = x
+    width = const 1
+    height = const 1
+
+    get x i j = if i == 0 && j == 0 then
+        x
+    else
+        0
+
+    build _ _ f = f 0 0
 
 instance Matrix [[Int]] where
-    getRows = id
-    fromRows = id
+    width mx = maximum (0 : fmap length mx)
+    height mx = length mx
+    get mx i j = fromMaybe 0 $ mx !? i >>= (!? j)
+    build w h f = [[f i j | j <- [0..w - 1]] | i <- [0..h - 1]]
 
 instance Matrix (SparseMatrix Int) where
-    getRows (SparseMatrix w h entries) =
-        [[findWithDefault 0 (i, j) entries | j <- [0..w - 1]] | i <- [0..h - 1]]
-
-    fromRows rows =
-        let entries = fromList [((i, j), x) | (i, row) <- zip [0..] rows, (j, x) <- zip [0..] row, x /= 0]
-            rowWidth = maximum (0 : fmap length rows)
-        in SparseMatrix rowWidth (length rows) entries
+    width (SparseMatrix w _ _) = w
+    height (SparseMatrix _ h _) = h
+    get (SparseMatrix _ _ mx) i j = findWithDefault 0 (i, j) mx
+    build w h f =
+        let entries = [((i, j), x) | i <- [0..h - 1], j <- [0..w - 1], let x = f i j, x /= 0]
+        in SparseMatrix w h (fromList entries)
 
 -- Реализуйте следующие функции
 -- Единичная матрица
 eye :: Matrix m => Int -> m
-eye w = fromRows [[if i == j then 1 else 0 | j <- [1..w]] | i <- [1..w]]
+eye w = build w w (\i j -> if i == j then 1 else 0)
 
 -- Матрица, заполненная нулями
 zero :: Matrix m => Int -> Int -> m
-zero w h = fromRows (replicate h (replicate w 0))
+zero w h = build w h (\_ _ -> 0)
 
 -- Перемножение матриц
 multiplyMatrix :: Matrix m => m -> m -> m
-multiplyMatrix left right =
-    let rows = getRows left
-        columns = transpose (getRows right)
-    in fromRows [[sum (zipWith (*) row col) | col <- columns] | row <- rows]
+multiplyMatrix left right = build (width right) (height left) $ \i j -> 
+    let n = min (width left) (height right)
+    in sum [get left i k * get right k j | k <- [0..n - 1]]
 
 -- Определитель матрицы
 determinant :: Matrix m => m -> Int
 determinant matrix =
-    let det [] = 1
-        det (row : rows) = sum
-            [ (-1) ^ j * x * det (fmap (\col -> take j col ++ drop (j + 1) col) rows)
-            | (j, x) <- zip [0..] row
+    let det _ [] = 1
+        det i columns = foldr (-) 0
+            [ get matrix i j * det (i + 1) (filter (/= j) columns)
+            | j <- columns
             ]
-    in det (getRows matrix)
+    in if width matrix /= height matrix then
+        0
+    else
+        det 0 [0..width matrix - 1]
